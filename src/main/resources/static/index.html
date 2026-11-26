@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>TicketHub | Event reservations</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="TicketHub home">
+      <span class="brand-mark" aria-hidden="true">T</span>
+      <span>TicketHub</span>
+    </a>
+    <div class="session-summary">
+      <span id="sessionLabel">Not signed in</span>
+      <button id="logoutButton" class="button button-quiet" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section id="authPanel" class="auth-panel panel">
+      <div class="auth-intro">
+        <p class="eyebrow">Live events, simply booked</p>
+        <h1>Your next great night starts here.</h1>
+        <p>Sign in to find events, reserve seats, and manage your TicketHub account.</p>
+      </div>
+      <div class="auth-forms">
+        <form id="loginForm" class="form-stack">
+          <h2>Sign in</h2>
+          <label>Username
+            <input name="username" autocomplete="username" required>
+          </label>
+          <label>Password
+            <input name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <div class="demo-buttons" aria-label="Demo account usernames">
+            <button type="button" class="button button-quiet demo-button" data-demo-user="admin">Admin demo</button>
+            <button type="button" class="button button-quiet demo-button" data-demo-user="organizer">Organizer demo</button>
+            <button type="button" class="button button-quiet demo-button" data-demo-user="customer">Customer demo</button>
+          </div>
+          <p class="form-hint">Demo buttons fill the username. Use the password configured for your seeded account.</p>
+          <button class="button button-primary" type="submit">Sign in</button>
+        </form>
+
+        <form id="registerForm" class="form-stack">
+          <h2>Create account</h2>
+          <label>Full name
+            <input name="fullName" autocomplete="name" required>
+          </label>
+          <label>Username
+            <input name="username" autocomplete="username" required>
+          </label>
+          <label>Password <span class="form-hint inline-hint">(at least 6 characters)</span>
+            <input name="password" type="password" autocomplete="new-password" minlength="6" required>
+          </label>
+          <label>Account role
+            <select name="role">
+              <option value="CUSTOMER">Customer</option>
+              <option value="ORGANIZER">Organizer (admin approval required)</option>
+              <option value="ADMIN">Admin (admin approval required)</option>
+            </select>
+          </label>
+          <button class="button button-primary" type="submit">Register</button>
+        </form>
+      </div>
+    </section>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <nav class="tabs" aria-label="TicketHub sections">
+      <button class="tab-button is-active" type="button" data-tab="events">Events</button>
+      <button class="tab-button" type="button" data-tab="reservations">Reservations</button>
+      <button class="tab-button admin-tab" type="button" data-tab="admin" hidden>Admin</button>
+      <button class="tab-button" type="button" data-tab="inspector">JWT Inspector</button>
+    </nav>
+
+    <section id="panel-events" class="tab-panel is-active" data-panel="events">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Discover</p>
+          <h2>Events</h2>
+        </div>
+        <form id="eventSearchForm" class="search-form">
+          <label class="sr-only" for="eventKeyword">Search events</label>
+          <input id="eventKeyword" name="keyword" placeholder="Search events">
+          <button class="button button-secondary" type="submit">Search</button>
+        </form>
+      </div>
+
+      <section id="eventEditor" class="panel editor-panel" hidden>
+        <div class="section-heading compact-heading">
+          <div>
+            <p class="eyebrow">Organizer tools</p>
+            <h3 id="eventEditorTitle">Create an event</h3>
+          </div>
+          <button id="cancelEventEdit" class="button button-quiet" type="button" hidden>Stop editing</button>
+        </div>
+        <form id="eventForm" class="event-form">
+          <label>Event name
+            <input name="name" required>
+          </label>
+          <label>Venue
+            <input name="venue" required>
+          </label>
+          <label>Date and time
+            <input name="eventDate" type="datetime-local" required>
+          </label>
+          <label>Total seats
+            <input name="totalSeats" type="number" min="1" required>
+          </label>
+          <label>Ticket price
+            <input name="ticketPrice" type="number" min="0" step="0.01" required>
+          </label>
+          <label class="wide-field">Description
+            <textarea name="description" rows="2"></textarea>
+          </label>
+          <button class="button button-primary" type="submit">Save event</button>
+        </form>
+      </section>
+
+      <div id="eventsList" class="event-grid" aria-live="polite">
+        <p class="empty-state">Sign in to load events.</p>
+      </div>
+    </section>
+
+    <section id="panel-reservations" class="tab-panel" data-panel="reservations" hidden>
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Your bookings</p>
+          <h2>Reservations</h2>
+        </div>
+        <button id="refreshReservations" class="button button-secondary" type="button">Refresh</button>
+      </div>
+      <div id="reservationsList" class="reservation-list">
+        <p class="empty-state">Sign in to view reservations.</p>
+      </div>
+    </section>
+
+    <section id="panel-admin" class="tab-panel" data-panel="admin" hidden>
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Administration</p>
+          <h2>Users &amp; statistics</h2>
+        </div>
+        <button id="refreshAdmin" class="button button-secondary" type="button">Refresh</button>
+      </div>
+      <div id="statsGrid" class="stats-grid"></div>
+      <section class="panel admin-users-panel">
+        <div class="section-heading compact-heading">
+          <div>
+            <p class="eyebrow">Account management</p>
+            <h3>Users</h3>
+          </div>
+        </div>
+        <div id="usersList" class="user-list">
+          <p class="empty-state">Admin access is required.</p>
+        </div>
+      </section>
+    </section>
+
+    <section id="panel-inspector" class="tab-panel" data-panel="inspector" hidden>
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Developer tools</p>
+          <h2>JWT Inspector</h2>
+        </div>
+      </div>
+      <section class="panel inspector-panel">
+        <div class="inspector-actions">
+          <button id="inspectToken" class="button button-primary" type="button">Decode token</button>
+          <button id="checkIdentity" class="button button-secondary" type="button">Check /api/auth/me</button>
+          <button id="copyToken" class="button button-quiet" type="button">Copy token</button>
+        </div>
+        <label>Current access token
+          <textarea id="tokenDisplay" rows="4" readonly placeholder="Sign in to see your JWT"></textarea>
+        </label>
+        <h3>Decoded payload</h3>
+        <pre id="tokenPayload" class="code-output">No token loaded.</pre>
+        <h3>Identity response</h3>
+        <pre id="identityOutput" class="code-output">Not checked.</pre>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>TicketHub</span>
+    <span>Reservations are subject to event availability.</span>
+  </footer>
+</body>
+</html>
