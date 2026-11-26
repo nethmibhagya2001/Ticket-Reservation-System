@@ -15,5 +15,7 @@ public interface ReservationRepository extends MongoRepository<Reservation, Stri
 
 	boolean existsByEventIdAndStatus(String eventId, ReservationStatus status);
 
+	boolean existsByCustomerIdAndStatus(String customerId, ReservationStatus status);
+
 	boolean existsByReservationCode(String reservationCode);
 }

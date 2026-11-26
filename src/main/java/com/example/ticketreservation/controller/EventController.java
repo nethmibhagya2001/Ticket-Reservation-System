@@ -35,8 +35,10 @@ public class EventController {
 
 	@GetMapping({"", "/"})
 	public ResponseEntity<List<EventResponse>> getAllEvents(
+			@RequestParam(required = false) String keyword,
 			@RequestParam(required = false) String name) {
-		return ResponseEntity.ok(eventService.getAllEvents(Optional.ofNullable(name)));
+		String searchTerm = keyword != null ? keyword : name;
+		return ResponseEntity.ok(eventService.getAllEvents(Optional.ofNullable(searchTerm)));
 	}
 
 	@GetMapping("/{id}")

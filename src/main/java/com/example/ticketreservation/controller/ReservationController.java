@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.example.ticketreservation.dto.ReservationRequest;
 import com.example.ticketreservation.dto.ReservationResponse;
+import com.example.ticketreservation.dto.ReservationSeatUpdateRequest;
 import com.example.ticketreservation.service.ReservationService;
 
 import jakarta.validation.Valid;
@@ -57,6 +59,27 @@ public class ReservationController {
 		return ResponseEntity.ok(reservationService.getReservations(
 				authentication.getName(),
 				isAdmin(authentication)));
+	}
+
+	@PutMapping("/{id}")
+	@PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN')")
+	public ResponseEntity<ReservationResponse> updateReservation(
+			@PathVariable String id,
+			@Valid @RequestBody ReservationSeatUpdateRequest request,
+			Authentication authentication) {
+		return ResponseEntity.ok(reservationService.updateReservation(
+				id,
+				request.seats(),
+				authentication.getName(),
+				isAdmin(authentication)));
+	}
+
+	@DeleteMapping("/{id}")
+	@PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN')")
+	public ResponseEntity<ReservationResponse> deleteReservation(
+			@PathVariable String id,
+			Authentication authentication) {
+		return cancel(id, authentication);
 	}
 
 	@PutMapping("/{id}/cancel")

@@ -30,6 +30,7 @@ import com.example.ticketreservation.model.Role;
 import com.example.ticketreservation.repository.EventRepository;
 import com.example.ticketreservation.repository.ReservationRepository;
 import com.example.ticketreservation.repository.UserRepository;
+import com.mongodb.client.result.UpdateResult;
 
 class ReservationServiceTest {
 
@@ -103,5 +104,63 @@ class ReservationServiceTest {
 
 		assertEquals("save failed", exception.getMessage());
 		verify(eventService).releaseSeatsAtomically("event-1", 2);
+	}
+
+	@Test
+	void updatingReservationSeatsAdjustsInventoryAndAmount() {
+		UserRepository userRepository = mock(UserRepository.class);
+		EventRepository eventRepository = mock(EventRepository.class);
+		ReservationRepository reservationRepository = mock(ReservationRepository.class);
+		EventService eventService = mock(EventService.class);
+		MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+		ReservationService service = new ReservationService(
+				userRepository,
+				eventRepository,
+				reservationRepository,
+				eventService,
+				mongoTemplate);
+		Reservation reservation = Reservation.builder()
+				.id("reservation-1")
+				.eventId("event-1")
+				.customerUsername("customer")
+				.seats(2)
+				.totalAmount(50.0)
+				.status(ReservationStatus.CONFIRMED)
+				.build();
+		Reservation updatedReservation = Reservation.builder()
+				.id("reservation-1")
+				.eventId("event-1")
+				.customerUsername("customer")
+				.seats(4)
+				.totalAmount(100.0)
+				.status(ReservationStatus.CONFIRMED)
+				.build();
+		Event event = Event.builder()
+				.id("event-1")
+				.name("Test event")
+				.ticketPrice(25.0)
+				.build();
+		UpdateResult updateResult = mock(UpdateResult.class);
+
+		when(reservationRepository.findById("reservation-1")).thenReturn(Optional.of(reservation));
+		when(mongoTemplate.findAndModify(
+				any(Query.class),
+				any(Update.class),
+				any(FindAndModifyOptions.class),
+				eq(Reservation.class)))
+				.thenReturn(reservation)
+				.thenReturn(updatedReservation);
+		when(eventRepository.findById("event-1")).thenReturn(Optional.of(event));
+		when(mongoTemplate.updateFirst(
+				any(Query.class),
+				any(Update.class),
+				eq(Reservation.class))).thenReturn(updateResult);
+		when(updateResult.getMatchedCount()).thenReturn(1L);
+
+		var response = service.updateReservation("reservation-1", 4, "customer", false);
+
+		assertEquals(4, response.seats());
+		assertEquals(100.0, response.totalAmount());
+		verify(eventService).reserveSeatsAtomically("event-1", 2);
 	}
 }

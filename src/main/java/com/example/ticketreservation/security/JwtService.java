@@ -29,11 +29,14 @@ public class JwtService {
 			throw new IllegalArgumentException("app.jwt.expiration-ms must be greater than zero");
 		}
 		if (secret == null || secret.isBlank()) {
-			throw new IllegalArgumentException("Set APP_JWT_SECRET before starting the application");
+			throw new IllegalArgumentException("Set JWT_SECRET before starting the application");
 		}
 		byte[] secretBytes = secret.getBytes(StandardCharsets.UTF_8);
 		if (secretBytes.length < 48) {
-			throw new IllegalArgumentException("APP_JWT_SECRET must be at least 48 UTF-8 bytes for HS384");
+			throw new IllegalArgumentException("JWT_SECRET must be at least 48 UTF-8 bytes for HS384");
+		}
+		if (secretBytes.length > 63) {
+			throw new IllegalArgumentException("JWT_SECRET must not exceed 63 UTF-8 bytes");
 		}
 		this.signingKey = Keys.hmacShaKeyFor(secretBytes);
 		this.expirationMs = expirationMs;

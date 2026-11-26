@@ -14,6 +14,8 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 
+import com.mongodb.client.result.UpdateResult;
+
 import com.example.ticketreservation.dto.ReservationRequest;
 import com.example.ticketreservation.dto.ReservationResponse;
 import com.example.ticketreservation.exception.ApiException;
@@ -109,7 +111,157 @@ public class ReservationService {
 		return reservations.stream().map(this::toReservationResponse).toList();
 	}
 
+	public ReservationResponse updateReservation(
+			String reservationId,
+			int seats,
+			String currentUsername,
+			boolean isAdmin) {
+		Reservation current = findReservationForUpdate(reservationId, currentUsername, isAdmin);
+		if (current.getStatus() != ReservationStatus.CONFIRMED) {
+			throw ApiException.conflict("Only confirmed reservations can be updated");
+		}
+
+		Reservation locked = lockConfirmedReservation(reservationId);
+		if (locked == null) {
+			throw ApiException.conflict("Reservation is being changed; retry the request");
+		}
+
+		int previousSeats = locked.getSeats();
+		double previousAmount = locked.getTotalAmount();
+		int seatDelta = seats - previousSeats;
+		boolean inventoryChanged = false;
+		boolean reservationChanged = false;
+		try {
+			if (seatDelta == 0) {
+				ReservationResponse response = toReservationResponse(locked);
+				unlockReservation(reservationId);
+				return response;
+			}
+
+			Event event = eventRepository.findById(locked.getEventId())
+					.orElseThrow(() -> ApiException.notFound("Event not found"));
+			if (seatDelta > 0) {
+				eventService.reserveSeatsAtomically(locked.getEventId(), seatDelta);
+				inventoryChanged = true;
+			}
+
+			Query reservationQuery = Query.query(Criteria.where("_id").is(reservationId)
+					.and("status").is(ReservationStatus.CONFIRMED)
+					.and("processing").is(true)
+					.and("seats").is(previousSeats));
+			Reservation updated = mongoTemplate.findAndModify(
+					reservationQuery,
+					new Update()
+							.set("seats", seats)
+							.set("totalAmount", event.getTicketPrice() * seats),
+					FindAndModifyOptions.options().returnNew(true),
+					Reservation.class);
+			if (updated == null) {
+				throw ApiException.conflict("Reservation changed while it was being updated; retry the request");
+			}
+			reservationChanged = true;
+
+			if (seatDelta < 0) {
+				eventService.releaseSeatsAtomically(locked.getEventId(), -seatDelta);
+				inventoryChanged = true;
+			}
+			ReservationResponse response = toReservationResponse(updated);
+			unlockReservation(reservationId);
+			return response;
+		} catch (RuntimeException failure) {
+			if (reservationChanged) {
+				try {
+					restoreReservation(reservationId, previousSeats, previousAmount);
+				} catch (RuntimeException restoreFailure) {
+					failure.addSuppressed(restoreFailure);
+				}
+			}
+			if (inventoryChanged) {
+				try {
+					if (seatDelta > 0) {
+						eventService.releaseSeatsAtomically(locked.getEventId(), seatDelta);
+					} else {
+						eventService.reserveSeatsAtomically(locked.getEventId(), -seatDelta);
+					}
+				} catch (RuntimeException restoreFailure) {
+					failure.addSuppressed(restoreFailure);
+				}
+			}
+			try {
+				unlockReservation(reservationId);
+			} catch (RuntimeException unlockFailure) {
+				failure.addSuppressed(unlockFailure);
+			}
+			throw failure;
+		}
+	}
+
 	public ReservationResponse cancelReservation(
+			String reservationId,
+			String currentUsername,
+			boolean isAdmin) {
+		Reservation reservation = findReservationForUpdate(reservationId, currentUsername, isAdmin);
+		if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+			throw ApiException.conflict("Reservation is already cancelled");
+		}
+		Reservation locked = lockConfirmedReservation(reservationId);
+		if (locked == null) {
+			throw ApiException.conflict("Reservation is being changed; retry the request");
+		}
+
+		Query query = Query.query(Criteria.where("_id").is(reservationId)
+				.and("status").is(ReservationStatus.CONFIRMED)
+				.and("processing").is(true));
+		Reservation cancelledReservation = null;
+		boolean seatsReleased = false;
+		try {
+			cancelledReservation = mongoTemplate.findAndModify(
+					query,
+					new Update().set("status", ReservationStatus.CANCELLED),
+					FindAndModifyOptions.options().returnNew(true),
+					Reservation.class);
+			if (cancelledReservation == null) {
+				throw ApiException.conflict("Reservation is no longer confirmed");
+			}
+			eventService.releaseSeatsAtomically(
+					cancelledReservation.getEventId(),
+					cancelledReservation.getSeats());
+			seatsReleased = true;
+			ReservationResponse response = toReservationResponse(cancelledReservation);
+			unlockReservation(reservationId);
+			return response;
+		} catch (RuntimeException failure) {
+			if (seatsReleased) {
+				try {
+					eventService.reserveSeatsAtomically(
+							locked.getEventId(),
+							locked.getSeats());
+				} catch (RuntimeException restoreFailure) {
+					failure.addSuppressed(restoreFailure);
+				}
+			}
+			if (cancelledReservation != null) {
+				try {
+					mongoTemplate.updateFirst(
+							Query.query(Criteria.where("_id").is(reservationId)
+									.and("processing").is(true)
+									.and("status").is(ReservationStatus.CANCELLED)),
+							new Update().set("status", ReservationStatus.CONFIRMED),
+							Reservation.class);
+				} catch (RuntimeException restoreFailure) {
+					failure.addSuppressed(restoreFailure);
+				}
+			}
+			try {
+				unlockReservation(reservationId);
+			} catch (RuntimeException unlockFailure) {
+				failure.addSuppressed(unlockFailure);
+			}
+			throw failure;
+		}
+	}
+
+	private Reservation findReservationForUpdate(
 			String reservationId,
 			String currentUsername,
 			boolean isAdmin) {
@@ -118,27 +270,41 @@ public class ReservationService {
 		if (!isAdmin && !reservation.getCustomerUsername().equals(currentUsername)) {
 			throw ApiException.forbidden("You do not own this reservation");
 		}
-		if (reservation.getStatus() == ReservationStatus.CANCELLED) {
-			throw ApiException.conflict("Reservation is already cancelled");
-		}
+		return reservation;
+	}
 
+	private Reservation lockConfirmedReservation(String reservationId) {
 		Query query = Query.query(Criteria.where("_id").is(reservationId)
-				.and("status").is(ReservationStatus.CONFIRMED));
-		Reservation cancelledReservation = mongoTemplate.findAndModify(
+				.and("status").is(ReservationStatus.CONFIRMED)
+				.and("processing").ne(true));
+		return mongoTemplate.findAndModify(
 				query,
-				new Update().set("status", ReservationStatus.CANCELLED),
+				new Update().set("processing", true),
 				FindAndModifyOptions.options().returnNew(true),
 				Reservation.class);
-		if (cancelledReservation == null) {
-			if (!reservationRepository.existsById(reservationId)) {
-				throw ApiException.notFound("Reservation not found");
-			}
-			throw ApiException.conflict("Reservation is no longer confirmed");
+	}
+
+	private void restoreReservation(String reservationId, int seats, double totalAmount) {
+		UpdateResult result = mongoTemplate.updateFirst(
+				Query.query(Criteria.where("_id").is(reservationId)
+						.and("status").is(ReservationStatus.CONFIRMED)
+						.and("processing").is(true)),
+				new Update().set("seats", seats).set("totalAmount", totalAmount),
+				Reservation.class);
+		if (result.getMatchedCount() == 0) {
+			throw ApiException.conflict("Unable to restore the reservation after a failed update");
 		}
-		eventService.releaseSeatsAtomically(
-				cancelledReservation.getEventId(),
-				cancelledReservation.getSeats());
-		return toReservationResponse(cancelledReservation);
+	}
+
+	private void unlockReservation(String reservationId) {
+		UpdateResult result = mongoTemplate.updateFirst(
+				Query.query(Criteria.where("_id").is(reservationId)
+						.and("processing").is(true)),
+				new Update().set("processing", false),
+				Reservation.class);
+		if (result.getMatchedCount() == 0) {
+			throw ApiException.conflict("Reservation update lock was lost; retry the request");
+		}
 	}
 
 	private String generateUniqueReservationCode() {

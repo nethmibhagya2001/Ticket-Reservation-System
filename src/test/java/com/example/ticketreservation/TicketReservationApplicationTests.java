@@ -13,7 +13,7 @@ class TicketReservationApplicationTests {
 
 	@DynamicPropertySource
 	static void configureJwtSecret(DynamicPropertyRegistry registry) {
-		byte[] secret = new byte[64];
+		byte[] secret = new byte[36];
 		new SecureRandom().nextBytes(secret);
 		registry.add(
 				"app.jwt.secret",

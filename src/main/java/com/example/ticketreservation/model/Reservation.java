@@ -31,4 +31,5 @@ public class Reservation {
 	private double totalAmount;
 	private ReservationStatus status;
 	private LocalDateTime createdAt;
+	private boolean processing;
 }
